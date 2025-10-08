@@ -1,107 +1,93 @@
-# Doodle Jump (Unity/C# Clone)
+# Flippy Bird (Unity/C#)
 
-A compact vertical platformer inspired by Doodle Jump. The project emphasizes clean C#, simple 2D physics, layered platform generation without overlaps, and a lightweight UI/logic loop. Gameplay centers on climbing as high as possible while platforms spawn just ahead of the camera. Bounce is trigger-based and uses `Rigidbody2D.linearVelocity`.
+A compact Flappy Bird–style arcade game. The bird flaps upward against gravity, threading gaps between moving pipe pairs while the level scrolls left. Score increments on each successful pass through a pipe. A simple logic layer handles score UI and game over.
 
 ---
 
 ## Game Overview
 
-The player moves left/right while the world scrolls upward. Platforms are spawned in “layers” ahead of the camera: each layer places 1–3 platforms within a thin vertical band, spaced to avoid overlap and kept inside the camera width. Some platforms are “broken”: they behave like normal for a single bounce, then immediately lose support and fall away. Score is the maximum world Y reached; a persistent high score is tracked.
+The player taps/flaps to add an upward impulse. Pipes continuously spawn at random vertical offsets and move left; passing the midpoint awards a point. Going out of bounds or colliding with pipes ends the run. A minimal UI displays score and a game-over screen with restart.
 
 ---
 
-## Core Mechanics
+## Core Systems
 
-- Horizontal movement: set each physics step via `Rigidbody2D.linearVelocity.x`.
-- Vertical bounce: trigger-based impulse when the player crosses a platform while descending.
-- Platform spawning: stochastic layers with min/max spacing and per-layer non-overlap checks.
-- Broken platforms: bounce once, then switch Static → Dynamic and drop under gravity.
-- Camera follow: vertical smoothing with “never look down” behavior.
-- Score/High score: current peak vs. saved best; simple game over and restart.
+- Input and physics: discrete flap adds an upward `linearVelocity` impulse against gravity.
+- Obstacles: spawner creates pipe prefabs at a fixed horizontal origin with randomized Y; movers translate left and self-destroy off-screen.
+- Scoring: a trigger collider placed between pipes increments score when the bird passes.
+- Clouds/background: lightweight spawner and mover for parallax-style ambience.
+- Game flow: central logic updates score text, shows game over panel, and restarts the scene.
 
 ---
 
 ## Script Breakdown
 
-### `DoodleScript.cs` (Player horizontal movement)
-Purpose: Reads raw horizontal input and applies it to the player’s `Rigidbody2D` using `linearVelocity` in `FixedUpdate` (preserving the current Y component).
-Key ideas:
-- Raw input for snappy feel (`GetAxisRaw`).
-- Physics-friendly write in `FixedUpdate`.
-- Leaves vertical motion to gravity/bounce.
+### BirdScript.cs
+Purpose: Reads input, applies flap impulse to the bird’s `Rigidbody2D`, bounds-checks vertical limits, and triggers game over on collision. Also sets a simple flap animation trigger on input. :contentReference[oaicite:0]{index=0}
 
-### `BouncePlatform.cs` (Trigger-based bounce)
-Purpose: When the player’s collider enters the platform trigger while falling (velocity.y ≤ 0), replace the player’s Y speed with a configured bounce speed.
 Key ideas:
-- `OnTriggerEnter2D` only, no rigidbody on the platform required.
-- Uses `attachedRigidbody.linearVelocity` to preserve X while setting Y.
-- Works for both normal and broken platforms.
+- Space key to flap: set `linearVelocity` upward by `flapStrength`.
+- Out-of-bounds guard ends the run.
+- Collision with any obstacle calls `logic.gameOver()` and disables further input.
 
-### `BrokenBounce.cs` (Bounce once, then drop)
-Purpose: Gives broken platforms normal bounce behavior, then removes support on the next frame and makes them fall.
-Key ideas:
-- Platforms start with `Rigidbody2D` set to `Static` and collider as trigger.
-- On valid player trigger: start a coroutine, wait 1 frame (so bounce already applied), then:
-  - Disable the collider (no further support).
-  - Switch `bodyType` to `Dynamic`, set `gravityScale`, clear constraints.
-  - Optionally nudge `linearVelocity.y` slightly negative so they start falling immediately.
-- When despawned and pooled, reset to `Static` and zero velocities before reuse.
+### PipeSpawnerScript.cs
+Purpose: Periodically instantiates pipe pairs at a fixed X with a randomized Y within `heightOffset`. Starts with an initial spawn on `Start()`. :contentReference[oaicite:1]{index=1}
 
-### `PlatformSpawner.cs` (Layered spawning + pooling)
-Purpose: Continuously fills space above the camera with safe platform layers and recycles off-screen platforms.
 Key ideas:
-- Layer band: pick a `baseY` = highestSpawnY + random gap; place 1–3 platforms within `[baseY, baseY + layerThickness]`.
-- Non-overlap: approximate platform bounds via half-size and add `sameLayerPadding`; reject candidates that overlap already-placed positions in the layer.
-- X placement: random between camera edges, padded so platforms never clip.
-- Variant selection: `brokenChance` chooses normal vs. broken prefab.
-- Pools: separate queues for normal/broken; active list holds both; despawn when below camera by a padding.
-- Safety: fallback place if a layer cannot find positions.
+- `spawnRate` timer loop.
+- `Random.Range` between `transform.position.y ± heightOffset`.
 
-### `CameraFollow2D.cs` (Vertical follow)
-Purpose: Smoothly move the camera to follow the player upward while optionally refusing to look down.
-Key ideas:
-- Record highest Y seen and clamp the camera’s target Y to this value when “never look down” is enabled.
-- Smooth damping avoids jitter; X is locked for a vertical game.
+### PipeMoveScript.cs
+Purpose: Translates pipes left each frame at `moveSpeed` and destroys them beyond `deadZone` to keep memory clean. :contentReference[oaicite:2]{index=2}
 
-### `PlayerHeightReporter.cs` (Score feed + death check)
-Purpose: Reports the player’s new max Y to the logic layer; detects when the player has fallen below the screen and triggers game over.
 Key ideas:
-- Compare current Y to `maxY` each frame; call `RegisterHeight`.
-- Compute camera bottom and compare with a padding to decide death.
+- Frame-rate–independent movement using `Time.deltaTime`.
+- Simple off-screen culling with a log for debugging.
 
-### `DoodleLogic.cs` (Score, high score, game over)
-Purpose: Centralizes UI state and high score persistence.
+### PipeMiddleScript.cs
+Purpose: A thin trigger placed between top/bottom pipes. When the bird (layer 3) enters, award one point via the logic controller. :contentReference[oaicite:3]{index=3}
+
 Key ideas:
-- `RegisterHeight(y)`: floor and display current score; update high score in memory and UI.
-- `GameOver()`: show panel, persist best to `PlayerPrefs`, optionally pause with `Time.timeScale = 0`.
-- `Restart()`: reload active scene, resume time.
+- Uses tag/scene lookup for `LogicScript`.
+- `OnTriggerEnter2D` increments score only for the bird layer.
+
+### LogicScript.cs
+Purpose: Central UI/gameflow: maintains integer score, updates TextMeshPro label, shows the game-over screen, and restarts the active scene. :contentReference[oaicite:4]{index=4}
+
+Key ideas:
+- `AddScore(int)`: updates state and score text.
+- `gameOver()`: activates the panel.
+- `restartGame()`: reloads current scene by name.
+
+### CloudSpawnerScript.cs
+Purpose: Spawns two cloud instances per interval at randomized X/Y within offsets for lightweight background motion. :contentReference[oaicite:5]{index=5}
+
+Key ideas:
+- Separate `spawnRate` timer from pipes.
+- Independent horizontal placement band via `distanceOffset`.
+
+### CloudMoveScript.cs
+Purpose: Moves each cloud left and destroys it after crossing a left-side `deadZone`. :contentReference[oaicite:6]{index=6}
+
+Key ideas:
+- Same movement pattern as pipes; separate speed/dead zone for parallax feel.
 
 ---
 
 ## Data and Tunables
 
-- Bounce: per-platform bounce speed.
-- Spawner: `minVerticalGap`, `maxVerticalGap`, `layerThickness`, `minPlatforms`, `maxPlatforms`, `sameLayerPadding`, `spawnAhead`, `despawnPadding`, `brokenChance`.
-- Camera: `smoothTime`, `neverLookDown`.
-- Logic UI labels: optional “Score: ”, “High Score: ” prefixes.
+- Bird: `flapStrength`.
+- Pipes: `spawnRate`, `heightOffset`, pipe `moveSpeed`, `deadZone`.
+- Clouds: `spawnRate`, `heightOffset`, `distanceOffset`, cloud `moveSpeed`, `deadZone`.
+- UI/Logic: score text reference, game-over panel reference.
 
 ---
 
-## Interactions (high level flow)
+## Interaction Flow (High Level)
 
-1. Player moves horizontally each physics step; gravity and bounce drive vertical motion.
-2. On platform trigger while falling, player receives upward velocity.
-3. Broken platform, after a valid bounce, disables its collider and falls under gravity.
-4. Camera follows upward; spawner maintains a buffer of layers above the view.
-5. Reporter sends new max height to logic; logic updates score/high score.
-6. If the player drops below view, logic shows Game Over and awaits restart.
+1. Player presses Space; BirdScript applies upward `linearVelocity`.
+2. Pipes spawn on a timer and drift left; clouds do likewise for ambience.
+3. When the bird crosses the pipe midpoint trigger, LogicScript increments score.
+4. Collision with pipes or leaving vertical bounds triggers game over.
+5. Restart button calls back into LogicScript to reload the scene.
 
----
-
-## Extensibility Ideas
-
-- Moving platforms, springs, power-ups.
-- Hazard platforms (spikes, one-way, slippery).
-- Parallax backgrounds, particles, sound cues.
-- Difficulty curves via gap ranges and brokenChance ramps.
-- Save multiple stats (runs, best streaks) alongside high score.
